@@ -149,6 +149,12 @@ pub async fn agent_start(
             })
         })?;
     let spawn_env = probe.shell.for_binary(&binary);
+    let (enable_mcp_servers, additional_mcp_config) =
+        if options.engine == EngineKind::Copilot && options.use_host_config {
+            copilot_enabled_mcp_servers(&app, &binary, &spawn_env, options.enable_mcp_servers).await
+        } else {
+            (options.enable_mcp_servers, None)
+        };
     McpServer::start_global(Arc::new(TauriToolSink(app.clone())))
         .await
         .map_err(|e| AppError::Other(format!("could not start the canvas tool server: {e}")))?;
@@ -160,7 +166,8 @@ pub async fn agent_start(
             binary,
             attached_folder: non_empty_path(options.attached_folder),
             use_host_config: options.use_host_config,
-            enable_mcp_servers: options.enable_mcp_servers,
+            enable_mcp_servers,
+            additional_mcp_config,
             model: options.model.filter(|m| !m.trim().is_empty()),
             resume_id: options.resume_id.filter(|r| !r.trim().is_empty()),
             conversation_id: options.conversation_id.filter(|c| !c.trim().is_empty()),
@@ -243,47 +250,115 @@ pub async fn agent_set_allow_all(
 /// Stop the session and kill the engine process tree.
 const MCP_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// `copilot mcp list --json` (reads config only, no model turn, no network), run in an empty
+/// folder so no workspace `.mcp.json` is picked up. Stdout carries server env, so never log it.
+async fn copilot_mcp_list(
+    app: &AppHandle,
+    binary: &std::path::Path,
+    env: &[(String, String)],
+) -> Result<String, String> {
+    use crate::agent::acp::copilot::MCP_LIST_ARGS;
+    let cwd = agent_data_root(app).join("mcp-list");
+    std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+    let out = crate::agent::process::run_capture_in(
+        binary,
+        MCP_LIST_ARGS,
+        env,
+        MCP_LIST_TIMEOUT,
+        Some(&cwd),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if out.code != Some(0) {
+        log::warn!(
+            "agent: `copilot mcp list --json` failed (code {:?}, {} stdout bytes)",
+            out.code,
+            out.stdout.len()
+        );
+        return Err(format!("exit code {:?}", out.code));
+    }
+    Ok(out.stdout)
+}
+
+fn agent_data_root(app: &AppHandle) -> PathBuf {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("excalidraw-desktop"));
+    manager::agent_root(&data_dir)
+}
+
+/// `copilot --acp` ignores `--enable-mcp-server`, so re-add the chosen disabled servers under an
+/// alias via `--additional-mcp-config=@<file>` (FR-70). Returns the names still passed as
+/// `--enable-mcp-server` (those that couldn't be aliased) and the config file, if any.
+async fn copilot_enabled_mcp_servers(
+    app: &AppHandle,
+    binary: &std::path::Path,
+    env: &[(String, String)],
+    names: Vec<String>,
+) -> (Vec<String>, Option<PathBuf>) {
+    use crate::agent::acp::copilot::{enabled_mcp_alias_config, sanitize_mcp_server_names};
+    let names = sanitize_mcp_server_names(&names);
+    if names.is_empty() {
+        return (names, None);
+    }
+    let alias = match copilot_mcp_list(app, binary, env).await {
+        Ok(stdout) => enabled_mcp_alias_config(&stdout, &names),
+        Err(e) => {
+            log::warn!("agent: couldn't list Copilot MCP servers: {e}");
+            None
+        }
+    };
+    let Some((doc, covered)) = alias else {
+        return (names, None);
+    };
+    let file = agent_data_root(app)
+        .join("mcp-enable")
+        .join("enabled-mcp-servers.json");
+    if let Err(e) = write_private(&file, doc.to_string().as_bytes()) {
+        log::warn!("agent: couldn't write {}: {e}", file.display());
+        return (names, None);
+    }
+    log::info!("agent: re-adding disabled MCP server(s) {covered:?} via --additional-mcp-config");
+    let rest = names.into_iter().filter(|n| !covered.contains(n)).collect();
+    (rest, Some(file))
+}
+
+/// Write a file readable only by the user (it may hold MCP server env/headers).
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(bytes)
+}
+
 /// MCP servers the user disabled in their Copilot settings, for Settings → AI to offer as
-/// "also enable for the app" (FR-70). Runs `copilot mcp list --json` (reads config only, no
-/// model turn, no network) in an empty folder so no workspace `.mcp.json` is picked up.
+/// "also enable for the app" (FR-70).
 #[tauri::command]
 pub async fn agent_copilot_disabled_mcp_servers(
     app: AppHandle,
     path_override: Option<String>,
 ) -> Result<Vec<crate::agent::acp::copilot::DisabledMcpServer>, AppError> {
-    use crate::agent::acp::copilot::{parse_disabled_mcp_servers, MCP_LIST_ARGS};
+    use crate::agent::acp::copilot::parse_disabled_mcp_servers;
     let probe = ProbeEnv::system().await;
     let path_override = non_empty_path(path_override);
     let binary = detect::resolve_binary(EngineKind::Copilot, path_override.as_deref(), &probe)
         .await
         .ok_or_else(|| AppError::Other("GitHub Copilot CLI was not found.".into()))?;
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("excalidraw-desktop"));
-    let cwd = manager::agent_root(&data_dir).join("mcp-list");
-    std::fs::create_dir_all(&cwd).map_err(|e| AppError::io(cwd.display().to_string(), e))?;
     let env = probe.shell.for_binary(&binary);
-    let out = crate::agent::process::run_capture_in(
-        &binary,
-        MCP_LIST_ARGS,
-        &env,
-        MCP_LIST_TIMEOUT,
-        Some(&cwd),
-    )
-    .await
-    .map_err(|e| AppError::Other(format!("couldn't list Copilot MCP servers: {e}")))?;
-    let servers = (out.code == Some(0))
-        .then(|| parse_disabled_mcp_servers(&out.stdout))
-        .flatten()
-        .ok_or_else(|| {
-            log::warn!(
-                "agent: `copilot mcp list --json` failed (code {:?}, {} stdout bytes)",
-                out.code,
-                out.stdout.len()
-            );
-            AppError::Other("couldn't read Copilot's MCP server list".into())
-        })?;
+    let stdout = copilot_mcp_list(&app, &binary, &env)
+        .await
+        .map_err(|e| AppError::Other(format!("couldn't list Copilot MCP servers: {e}")))?;
+    let servers = parse_disabled_mcp_servers(&stdout)
+        .ok_or_else(|| AppError::Other("couldn't read Copilot's MCP server list".into()))?;
     log::info!(
         "agent: copilot has {} disabled MCP server(s)",
         servers.len()
@@ -428,6 +503,7 @@ mod live_tests {
                 attached_folder: None,
                 use_host_config: false,
                 enable_mcp_servers: vec![],
+                additional_mcp_config: None,
                 model: None,
                 resume_id: None,
                 conversation_id: None,

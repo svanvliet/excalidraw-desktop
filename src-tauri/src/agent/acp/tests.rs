@@ -17,6 +17,7 @@ fn cfg() -> SessionConfig {
         writable_roots: vec![PathBuf::from("/tmp/ws")],
         use_host_config: false,
         enable_mcp_servers: vec![],
+        additional_mcp_config: None,
         model: None,
         mcp: McpEndpoint {
             url: "http://127.0.0.1:4000/mcp".into(),
@@ -1161,4 +1162,46 @@ fn parses_disabled_servers_from_mcp_list_json() {
         copilot::parse_disabled_mcp_servers(r#"{"servers":[]}"#),
         None
     );
+}
+
+#[test]
+fn aliases_disabled_mcp_servers_for_additional_config() {
+    use super::copilot::enabled_mcp_alias_config;
+    let list = serde_json::json!({ "mcpServers": {
+        "workiq": { "type": "http", "url": "https://w/mcp", "oauthClientId": "c", "tools": ["*"],
+                    "source": "plugin", "sourcePlugin": "workiq", "enabled": false },
+        "plug": { "command": "npx", "cwd": "${PLUGIN_ROOT}", "enabled": false },
+        "on": { "type": "http", "url": "https://o", "enabled": true },
+        "taken": { "type": "http", "url": "https://t", "enabled": false },
+        "taken-enabled": { "type": "http", "url": "https://t2", "enabled": true }
+    }})
+    .to_string();
+    let names: Vec<String> = ["workiq", "plug", "on", "taken", "missing"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let (doc, covered) = enabled_mcp_alias_config(&list, &names).unwrap();
+    assert_eq!(covered, ["workiq"]);
+    assert_eq!(
+        doc,
+        serde_json::json!({ "mcpServers": { "workiq-enabled": {
+            "type": "http", "url": "https://w/mcp", "oauthClientId": "c", "tools": ["*"] } } })
+    );
+    assert!(enabled_mcp_alias_config(&list, &["plug".to_owned()]).is_none());
+    assert!(enabled_mcp_alias_config("not json", &names).is_none());
+}
+
+#[test]
+fn copilot_passes_additional_mcp_config_only_with_host_config() {
+    let mut c = cfg();
+    c.additional_mcp_config = Some(PathBuf::from("/data/agent/mcp-enable/x.json"));
+    let has = |c: &SessionConfig| {
+        AcpAdapter::copilot()
+            .launch_spec(c)
+            .args
+            .contains(&"--additional-mcp-config=@/data/agent/mcp-enable/x.json".to_owned())
+    };
+    assert!(!has(&c));
+    c.use_host_config = true;
+    assert!(has(&c));
 }

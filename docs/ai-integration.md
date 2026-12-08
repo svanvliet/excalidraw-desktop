@@ -168,9 +168,17 @@ flowchart LR
   folder so no workspace `.mcp.json` is read; only server names and sources are kept, since the
   output also carries server env). If that fails, a comma-separated field is shown instead. Picked
   names are sanitised (trimmed, deduped, at most 32, no leading `-`, whitespace, control chars or
-  `=`), stored as `aiEngines.copilot.enableMcpServers`, and passed as
-  `--enable-mcp-server=<name>` at the next session start; Copilot persists nothing. They are ignored
-  while the toggle is off. These servers' tools go through the same approval cards as any other
+  `=`), stored as `aiEngines.copilot.enableMcpServers`, and applied at the next session start;
+  Copilot persists nothing. `copilot --acp` **ignores `--enable-mcp-server`** (verified on CLI
+  1.0.106 and 1.0.122; prompt mode honours it), and `disabledMcpServers` also filters
+  `--additional-mcp-config` entries by name. So at session start the app re-runs
+  `copilot mcp list --json`, copies each picked server's definition (minus bookkeeping fields) under
+  the alias **`<name>-enabled`** into `<appData>/agent/mcp-enable/enabled-mcp-servers.json`
+  (mode 0600, since it may hold env/headers) and passes `--additional-mcp-config=@<file>`. Cached
+  OAuth sign-ins are keyed by server URL/client, so they still apply (WorkIQ verified). Tools
+  appear as `<name>-enabled-<tool>`. Servers whose definition still holds a `${…}` placeholder
+  (e.g. a plugin's `${PLUGIN_ROOT}`) can't be aliased and fall back to `--enable-mcp-server`. They
+  are ignored while the toggle is off. These servers' tools go through the same approval cards as any other
   host-config tool.
 - **Privacy, CSP and capabilities:** the webview makes **no** new network requests, the CSP is
   **unchanged**, and no new Tauri plugin capability is needed (only custom commands). Network traffic

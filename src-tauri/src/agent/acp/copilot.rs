@@ -56,6 +56,9 @@ pub fn launch_args(cfg: &SessionConfig) -> Vec<String> {
         for name in sanitize_mcp_server_names(&cfg.enable_mcp_servers) {
             args.push(format!("--enable-mcp-server={name}"));
         }
+        if let Some(file) = &cfg.additional_mcp_config {
+            args.push(format!("--additional-mcp-config=@{}", file.display()));
+        }
     }
     if let Some(model) = cfg
         .model
@@ -123,6 +126,55 @@ pub fn parse_disabled_mcp_servers(stdout: &str) -> Option<Vec<DisabledMcpServer>
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Some(out)
+}
+
+/// Suffix for a disabled server re-added via `--additional-mcp-config` (`workiq` → `workiq-enabled`).
+/// A distinct name is required: settings' `disabledMcpServers` also filters additional configs
+/// by name, and `copilot --acp` ignores `--enable-mcp-server`. OAuth sign-in is keyed by the
+/// server URL/client, so a cached sign-in still applies under the alias.
+pub const ENABLED_ALIAS_SUFFIX: &str = "-enabled";
+
+/// Bookkeeping fields from `copilot mcp list --json` that aren't part of a server definition.
+const MCP_LIST_META_KEYS: &[&str] = &[
+    "enabled",
+    "source",
+    "sourcePlugin",
+    "sourcePluginVersion",
+    "sourcePluginSpec",
+    "isDefaultServer",
+];
+
+/// From `copilot mcp list --json`, an `--additional-mcp-config` document re-adding each requested
+/// disabled server as `<name>-enabled`, plus the names it covers. Servers whose definition still
+/// holds a `${…}` placeholder (e.g. a plugin's `${PLUGIN_ROOT}` cwd), that aren't disabled, or
+/// whose alias is taken are left out; callers fall back to `--enable-mcp-server` for those.
+pub fn enabled_mcp_alias_config(stdout: &str, names: &[String]) -> Option<(Value, Vec<String>)> {
+    let v: Value = serde_json::from_str(stdout.trim()).ok()?;
+    let servers = v.get("mcpServers")?.as_object()?;
+    let mut out = serde_json::Map::new();
+    let mut covered = Vec::new();
+    for name in sanitize_mcp_server_names(names) {
+        let Some(def) = servers.get(&name).and_then(Value::as_object) else {
+            continue;
+        };
+        let alias = format!("{name}{ENABLED_ALIAS_SUFFIX}");
+        if def.get("enabled").and_then(Value::as_bool) != Some(false)
+            || servers.contains_key(&alias)
+        {
+            continue;
+        }
+        let mut def = def.clone();
+        for k in MCP_LIST_META_KEYS {
+            def.remove(*k);
+        }
+        let def = Value::Object(def);
+        if def.to_string().contains("${") {
+            continue;
+        }
+        out.insert(alias, def);
+        covered.push(name);
+    }
+    (!covered.is_empty()).then(|| (json!({ "mcpServers": out }), covered))
 }
 
 /// `<root>/**` with the path separator Copilot's glob matcher expects.

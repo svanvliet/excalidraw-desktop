@@ -39,6 +39,9 @@ pub struct SessionConfig {
     /// Copilot only: MCP servers disabled in the user's Copilot settings to enable for this
     /// run (`--enable-mcp-server`, nothing persisted). Ignored without `use_host_config`.
     pub enable_mcp_servers: Vec<String>,
+    /// Copilot only: `--additional-mcp-config=@<file>` re-adding disabled servers under an alias,
+    /// because ACP mode ignores `--enable-mcp-server` (FR-70). Ignored without `use_host_config`.
+    pub additional_mcp_config: Option<PathBuf>,
     pub model: Option<String>,
     pub mcp: McpEndpoint,
     /// Appended to the engine's own system prompt.
