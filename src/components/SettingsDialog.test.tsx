@@ -25,9 +25,11 @@ vi.mock("@tauri-apps/plugin-store", () => {
 });
 
 const agentDetect = vi.hoisted(() => vi.fn());
+const agentCopilotDisabledMcpServers = vi.hoisted(() => vi.fn());
 vi.mock("../ipc/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ipc/commands")>()),
   agentDetect,
+  agentCopilotDisabledMcpServers,
 }));
 
 import { SettingsDialog } from "./SettingsDialog";
@@ -40,6 +42,8 @@ describe("SettingsDialog", () => {
     __resetSettingsForTests();
     __resetAgentStoreForTests();
     agentDetect.mockReset();
+    agentCopilotDisabledMcpServers.mockReset();
+    agentCopilotDisabledMcpServers.mockResolvedValue([]);
     agentDetect.mockResolvedValue([
       {
         engine: "copilot",
@@ -134,6 +138,44 @@ describe("SettingsDialog", () => {
     fireEvent.click(screen.getByTestId("ai-redetect"));
     await waitFor(() => expect(agentDetect).toHaveBeenCalledTimes(2));
     expect(agentDetect).toHaveBeenLastCalledWith([{ engine: "codex", path: "/opt/codex" }]);
+  });
+
+  it("Copilot: offers MCP servers disabled in the user's settings while host config is on", async () => {
+    agentCopilotDisabledMcpServers.mockResolvedValue([
+      { name: "workiq", source: "plugin" },
+      { name: "old", source: null },
+    ]);
+    render(<SettingsDialog open={true} onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("toggle-ai"));
+    const box = await screen.findByTestId<HTMLInputElement>("ai-copilot-mcp-workiq");
+    expect(agentCopilotDisabledMcpServers).toHaveBeenCalledWith(null);
+    expect(box.checked).toBe(false);
+    expect(screen.getByTestId("ai-copilot-mcps")).toHaveTextContent("plugin");
+    fireEvent.click(box);
+    await waitFor(() =>
+      expect(useSettingsStore.getState().aiEngines.copilot.enableMcpServers).toEqual(["workiq"]),
+    );
+    expect(screen.getByTestId<HTMLInputElement>("ai-copilot-mcp-workiq").checked).toBe(true);
+    // Other engines never show it; turning off host config hides it.
+    expect(screen.queryByTestId("ai-engine-claude")).not.toHaveTextContent(/Also enable/);
+    fireEvent.click(screen.getByTestId("ai-hostconfig-copilot"));
+    await waitFor(() => expect(screen.queryByTestId("ai-copilot-mcps")).toBeNull());
+  });
+
+  it("Copilot: falls back to a comma-separated field when the server list can't be read", async () => {
+    agentCopilotDisabledMcpServers.mockRejectedValue(new Error("no copilot"));
+    render(<SettingsDialog open={true} onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("toggle-ai"));
+    const input = await screen.findByTestId<HTMLInputElement>("ai-copilot-mcps-text");
+    fireEvent.change(input, { target: { value: " workiq, , -x, workiq, other " } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(useSettingsStore.getState().aiEngines.copilot.enableMcpServers).toEqual([
+        "workiq",
+        "other",
+      ]),
+    );
+    expect(input.value).toBe("workiq, other");
   });
 
   it("Reset all puts every toggle back to its default", async () => {

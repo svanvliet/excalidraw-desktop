@@ -46,6 +46,11 @@ export interface EngineSettings {
   useHostConfig: boolean;
   /** Default model; empty = the engine's own default. */
   model: string;
+  /**
+   * Copilot only (FR-70): MCP servers disabled in the user's Copilot settings to enable for
+   * the app's sessions (`--enable-mcp-server`). Only applies with `useHostConfig`.
+   */
+  enableMcpServers: string[];
 }
 
 export interface AiSettings {
@@ -127,7 +132,27 @@ export const ENGINE_SETTINGS_DEFAULTS: EngineSettings = {
   pathOverride: "",
   useHostConfig: true,
   model: "",
+  enableMcpServers: [],
 };
+
+const MCP_SERVER_NAME = /^[^\s=\-\p{Cc}][^\s=\p{Cc}]{0,127}$/u;
+const MAX_ENABLED_MCP_SERVERS = 32;
+
+/**
+ * Trimmed, deduplicated MCP server names safe to pass as `--enable-mcp-server=<name>` (no
+ * leading `-`, whitespace, control chars or `=`). Mirrors `sanitize_mcp_server_names` in Rust.
+ */
+export function sanitizeMcpServerNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string") continue;
+    const name = v.trim();
+    if (MCP_SERVER_NAME.test(name) && !out.includes(name)) out.push(name);
+    if (out.length === MAX_ENABLED_MCP_SERVERS) break;
+  }
+  return out;
+}
 
 export const SETTINGS_DEFAULTS = {
   collab: false,
@@ -185,6 +210,7 @@ function sanitizeEngine(raw: unknown): EngineSettings {
     pathOverride: typeof r.pathOverride === "string" ? r.pathOverride.slice(0, 1024) : "",
     useHostConfig: typeof r.useHostConfig === "boolean" ? r.useHostConfig : d.useHostConfig,
     model: typeof r.model === "string" ? r.model.slice(0, 128) : "",
+    enableMcpServers: sanitizeMcpServerNames(r.enableMcpServers),
   };
 }
 
@@ -295,7 +321,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   async setEngineSettings(engine, patch) {
-    const aiEngines = { ...get().aiEngines, [engine]: { ...get().aiEngines[engine], ...patch } };
+    const next = { ...get().aiEngines[engine], ...patch };
+    if (patch.enableMcpServers)
+      next.enableMcpServers = sanitizeMcpServerNames(patch.enableMcpServers);
+    const aiEngines = { ...get().aiEngines, [engine]: next };
     set({ aiEngines });
     await persist(snapshot(get()));
   },

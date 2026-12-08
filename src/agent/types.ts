@@ -114,6 +114,13 @@ export interface EngineInfo {
   message: string | null;
 }
 
+/** An MCP server the user disabled in their Copilot settings (`copilot mcp list --json`). */
+export interface DisabledMcpServer {
+  name: string;
+  /** `user`, `workspace`, `plugin` or `builtin`, when Copilot reports it. */
+  source: string | null;
+}
+
 export interface EngineOverride {
   engine: EngineKind;
   path: string | null;
@@ -124,6 +131,8 @@ export interface AgentStartOptions {
   engine: EngineKind;
   pathOverride: string | null;
   useHostConfig: boolean;
+  /** Copilot: MCP servers disabled in the user's settings to enable for this run (FR-70). */
+  enableMcpServers?: string[];
   model: string | null;
   attachedFolder: string | null;
   resumeId: string | null;

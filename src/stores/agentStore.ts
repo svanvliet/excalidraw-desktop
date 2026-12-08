@@ -722,6 +722,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
           engine,
           pathOverride: es.pathOverride.trim() || null,
           useHostConfig: es.useHostConfig,
+          enableMcpServers: engine === "copilot" && es.useHostConfig ? es.enableMcpServers : [],
           model: c.requestedModel ?? (es.model.trim() || null),
           attachedFolder: c.attachedFolder,
           resumeId: c.engineSessionId,

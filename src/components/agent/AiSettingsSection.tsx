@@ -8,6 +8,7 @@ import { ENGINE_KINDS, useSettingsStore } from "../../stores/settingsStore";
 import { loadKnownModelsFor, useAgentStore } from "../../stores/agentStore";
 import { ENGINE_META, engineStatusText } from "./engineMeta";
 import { RefreshIcon } from "../icons";
+import { CopilotMcpServers } from "./CopilotMcpServers";
 
 export function AiSettingsSection() {
   const ai = useSettingsStore((s) => s.ai);
@@ -133,6 +134,15 @@ export function AiSettingsSection() {
                     </span>
                   </span>
                 </label>
+                {engine === "copilot" && cfg.useHostConfig ? (
+                  <CopilotMcpServers
+                    pathOverride={cfg.pathOverride}
+                    selected={cfg.enableMcpServers}
+                    onChange={(names) =>
+                      void setEngineSettings(engine, { enableMcpServers: names })
+                    }
+                  />
+                ) : null}
 
                 <div className="ai-engine__fields">
                   <label className="settings__field">

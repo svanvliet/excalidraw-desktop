@@ -1305,6 +1305,33 @@ button {
   user-select: all;
 }
 
+.ai-engine__mcps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 0 var(--space-3);
+}
+
+.ai-engine__mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-engine__mcp {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.ai-engine__mcp .settings__hint {
+  display: inline;
+}
+
 .ai-engine__fields {
   display: grid;
   grid-template-columns: 1fr 1fr;

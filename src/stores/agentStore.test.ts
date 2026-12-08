@@ -267,9 +267,12 @@ describe("agentStore availableEngines", () => {
 describe("agentStore session flow", () => {
   it("starts a session with per-engine settings, prompts, and reduces events", async () => {
     await enableAi();
-    await useSettingsStore
-      .getState()
-      .setEngineSettings("copilot", { pathOverride: " /opt/c ", useHostConfig: false, model: "m" });
+    await useSettingsStore.getState().setEngineSettings("copilot", {
+      pathOverride: " /opt/c ",
+      useHostConfig: false,
+      model: "m",
+      enableMcpServers: ["workiq"],
+    });
     await useAgentStore.getState().detect();
     expect(ipc.agentDetect).toHaveBeenCalledWith([{ engine: "copilot", path: "/opt/c" }]);
     expect(useAgentStore.getState().availableEngines()).toEqual(["copilot"]);
@@ -280,6 +283,7 @@ describe("agentStore session flow", () => {
       engine: "copilot",
       pathOverride: "/opt/c",
       useHostConfig: false,
+      enableMcpServers: [],
       model: "m",
       attachedFolder: null,
       resumeId: null,
@@ -301,6 +305,18 @@ describe("agentStore session flow", () => {
 
     await useAgentStore.getState().stop("t1");
     expect(ipc.agentCancel).toHaveBeenCalledWith("s1");
+  });
+
+  it("passes Copilot's re-enabled MCP servers only with the user's own config", async () => {
+    await enableAi();
+    await useSettingsStore
+      .getState()
+      .setEngineSettings("copilot", { enableMcpServers: ["workiq"] });
+    await useAgentStore.getState().detect();
+    await useAgentStore.getState().send("t1", "hi");
+    expect(ipc.agentStart).toHaveBeenCalledWith(
+      expect.objectContaining({ useHostConfig: true, enableMcpServers: ["workiq"] }),
+    );
   });
 
   it("permission cards call agentPermissionRespond and record the decision", async () => {

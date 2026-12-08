@@ -51,6 +51,7 @@ describe("settingsStore", () => {
       pathOverride: "",
       useHostConfig: true,
       model: "",
+      enableMcpServers: [],
     });
     expect(s.aiDefaultEngine).toBe("copilot");
     expect(s.aiDisclosureAccepted).toEqual({ copilot: false, claude: false, codex: false });
@@ -118,6 +119,9 @@ describe("settingsStore", () => {
     await useSettingsStore.getState().load();
     const st = useSettingsStore.getState();
     await st.setEngineSettings("claude", { pathOverride: "/opt/claude", useHostConfig: false });
+    await st.setEngineSettings("copilot", {
+      enableMcpServers: [" workiq ", "workiq", "--allow-all", "two words", "a=b", ""],
+    });
     await st.setDefaultEngine("codex");
     await st.acceptAiDisclosure("claude");
     expect(useSettingsStore.getState().ai).toBe(false);
@@ -129,8 +133,10 @@ describe("settingsStore", () => {
       pathOverride: "/opt/claude",
       useHostConfig: false,
       model: "",
+      enableMcpServers: [],
     });
     expect(s.aiEngines.copilot.pathOverride).toBe("");
+    expect(s.aiEngines.copilot.enableMcpServers).toEqual(["workiq"]);
     expect(s.aiDefaultEngine).toBe("codex");
     expect(s.aiDisclosureAccepted).toEqual({ copilot: false, claude: true, codex: false });
   });
@@ -151,7 +157,11 @@ describe("settingsStore", () => {
 
   it("sanitize coerces malformed AI settings", () => {
     const s = sanitize({
-      aiEngines: { copilot: { enabled: "yes", pathOverride: 3, model: "gpt-x" }, codex: null },
+      aiEngines: {
+        copilot: { enabled: "yes", pathOverride: 3, model: "gpt-x", enableMcpServers: "workiq" },
+        claude: { enableMcpServers: [3, "-x", "ok.v2", "line\nbreak", ...Array(40).fill("s")] },
+        codex: null,
+      },
       aiDefaultEngine: "chatgpt",
       aiDisclosureAccepted: { copilot: "true", claude: true },
     });
@@ -160,7 +170,9 @@ describe("settingsStore", () => {
       pathOverride: "",
       useHostConfig: true,
       model: "gpt-x",
+      enableMcpServers: [],
     });
+    expect(s.aiEngines.claude.enableMcpServers).toEqual(["ok.v2", "s"]);
     expect(s.aiEngines.codex.enabled).toBe(true);
     expect(s.aiDefaultEngine).toBe("copilot");
     expect(s.aiDisclosureAccepted).toEqual({ copilot: false, claude: true, codex: false });

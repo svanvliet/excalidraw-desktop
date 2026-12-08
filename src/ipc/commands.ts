@@ -13,6 +13,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgentStartOptions,
+  DisabledMcpServer,
   EngineInfo,
   EngineOverride,
   PermissionDecision,
@@ -291,6 +292,17 @@ export const AGENT_TOOL_CALL_EVENT = "agent://tool-call";
 export function agentDetect(overrides: EngineOverride[] = []): Promise<EngineInfo[]> {
   if (!isTauri()) return Promise.resolve([]);
   return invoke<EngineInfo[]>("agent_detect", { overrides });
+}
+
+/**
+ * MCP servers disabled in the user's Copilot settings (FR-70). Reads Copilot's config via
+ * `copilot mcp list --json`; never starts a model turn.
+ */
+export function agentCopilotDisabledMcpServers(
+  pathOverride: string | null,
+): Promise<DisabledMcpServer[]> {
+  if (!isTauri()) return Promise.reject(unavailable("agent_copilot_disabled_mcp_servers"));
+  return invoke<DisabledMcpServer[]>("agent_copilot_disabled_mcp_servers", { pathOverride });
 }
 
 /** Start an engine session for a tab; resolves to the app session id. */
