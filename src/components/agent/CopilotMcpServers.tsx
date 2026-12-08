@@ -1,6 +1,6 @@
 /**
  * Settings → AI → Copilot: "Also enable these MCP servers disabled in my Copilot settings"
- * (FR-70, D-AI15). Lists servers from `copilot mcp list --json`; falls back to a free-text
+ * (FR-70, D-AI10). Lists servers from `copilot mcp list --json`; falls back to a free-text
  * field when the list can't be read. Applies from the next session start.
  */
 import { useEffect, useState } from "react";

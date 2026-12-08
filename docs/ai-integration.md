@@ -6,16 +6,17 @@
 
 ## Decisions
 
-| #     | Decision                                                                                                                                                                                                                                                                                                                  |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-AI1 | v1 supports **Copilot CLI, Claude Code, and Codex** behind one shared engine layer.                                                                                                                                                                                                                                       |
-| D-AI2 | Primary surface: **docked right-side chat panel**. Each drawing keeps a list of conversations; one is active per tab.                                                                                                                                                                                                     |
-| D-AI3 | Agent edits **apply live**; each turn is one undoable step, plus a **Revert turn** button.                                                                                                                                                                                                                                |
-| D-AI4 | The agent works in a **working folder** (its per-conversation session folder, or an attached one). Writes inside it are auto-approved; shell and anything outside need approval or are blocked. The user can opt in per conversation to **Allow all**, which approves every later request without a card (see Approvals). |
-| D-AI5 | Per-engine toggle **"Use my agent's MCPs, skills & plugins"** (default **on**). Tools from those sources that aren't known read-only need in-app approval, with "allow for this conversation".                                                                                                                            |
-| D-AI6 | Claude Code is **bring-your-own-binary**. If `claude` is installed and logged in, we use it. We never read, store, or proxy credentials. Settings shows a one-line "your Claude/Copilot/OpenAI terms apply" note, and legal review is a release-gate item (T3 Code ships this same pattern).                              |
-| D-AI7 | **No API keys anywhere.** Remove `openAiKey` and migrate it out of `settings.json`. SEC-3 becomes "the app stores no AI credentials".                                                                                                                                                                                     |
-| D-AI9 | **Port from T3 Code (MIT), don't embed it.** Engine adapters stay in Rust; we port T3 Code's protocol schemas, engine quirks, PATH discovery, MCP bridge, and replay-fixture test approach. We don't ship its Node/Effect server or its Tailwind UI. See "Reuse from T3 Code".                                            |
+| #      | Decision                                                                                                                                                                                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D-AI1  | v1 supports **Copilot CLI, Claude Code, and Codex** behind one shared engine layer.                                                                                                                                                                                                                                       |
+| D-AI2  | Primary surface: **docked right-side chat panel**. Each drawing keeps a list of conversations; one is active per tab.                                                                                                                                                                                                     |
+| D-AI3  | Agent edits **apply live**; each turn is one undoable step, plus a **Revert turn** button.                                                                                                                                                                                                                                |
+| D-AI4  | The agent works in a **working folder** (its per-conversation session folder, or an attached one). Writes inside it are auto-approved; shell and anything outside need approval or are blocked. The user can opt in per conversation to **Allow all**, which approves every later request without a card (see Approvals). |
+| D-AI5  | Per-engine toggle **"Use my agent's MCPs, skills & plugins"** (default **on**). Tools from those sources that aren't known read-only need in-app approval, with "allow for this conversation".                                                                                                                            |
+| D-AI6  | Claude Code is **bring-your-own-binary**. If `claude` is installed and logged in, we use it. We never read, store, or proxy credentials. Settings shows a one-line "your Claude/Copilot/OpenAI terms apply" note, and legal review is a release-gate item (T3 Code ships this same pattern).                              |
+| D-AI7  | **No API keys anywhere.** Remove `openAiKey` and migrate it out of `settings.json`. SEC-3 becomes "the app stores no AI credentials".                                                                                                                                                                                     |
+| D-AI9  | **Port from T3 Code (MIT), don't embed it.** Engine adapters stay in Rust; we port T3 Code's protocol schemas, engine quirks, PATH discovery, MCP bridge, and replay-fixture test approach. We don't ship its Node/Effect server or its Tailwind UI. See "Reuse from T3 Code".                                            |
+| D-AI10 | **Re-enable disabled Copilot MCP servers per app session.** With "Use my MCPs" on, Copilot gets `--enable-mcp-server=<name>` for each server the user picked in Settings → AI (FR-70); nothing is persisted to their Copilot settings.                                                                                    |
 
 ## Research summary (what drives the design)
 
@@ -157,6 +158,20 @@ flowchart LR
   and set `mcp_servers.<name>.enabled=false` for each user server, and turn off project docs, apps,
   plugins and skill instructions. The global `$CODEX_HOME/AGENTS.md` still applies, because isolating
   `CODEX_HOME` would also lose the user's sign-in.
+- **"Use my MCPs, skills & plugins" ON (Copilot):** Copilot loads the user's own config, so servers
+  they disabled in `~/.copilot/settings.json` (`disabledMcpServers`) stay off. That is often
+  deliberate elsewhere (e.g. the Copilot desktop app ships WorkIQ as its own connector, so the CLI
+  plugin copy is disabled globally) but leaves skills such as `workiq` without their tools in our
+  sessions. Settings → AI → Copilot therefore offers **"Also enable these MCP servers disabled in my
+  Copilot settings"** (FR-70, D-AI10). The list comes from `agent_copilot_disabled_mcp_servers`,
+  which runs `copilot mcp list --json` (10 s timeout, in an empty `<appData>/agent/mcp-list`
+  folder so no workspace `.mcp.json` is read; only server names and sources are kept, since the
+  output also carries server env). If that fails, a comma-separated field is shown instead. Picked
+  names are sanitised (trimmed, deduped, at most 32, no leading `-`, whitespace, control chars or
+  `=`), stored as `aiEngines.copilot.enableMcpServers`, and passed as
+  `--enable-mcp-server=<name>` at the next session start; Copilot persists nothing. They are ignored
+  while the toggle is off. These servers' tools go through the same approval cards as any other
+  host-config tool.
 - **Privacy, CSP and capabilities:** the webview makes **no** new network requests, the CSP is
   **unchanged**, and no new Tauri plugin capability is needed (only custom commands). Network traffic
   comes from the user's agent process, to its own provider, only after the AI master toggle is on, the
