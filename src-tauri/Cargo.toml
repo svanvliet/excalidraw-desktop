@@ -1,6 +1,6 @@
 [package]
 name = "excalidraw-desktop"
-version = "0.1.4"
+version = "0.1.5"
 description = "Local-first Excalidraw desktop app"
 authors = ["Scott Van Vliet"]
 edition = "2021"
