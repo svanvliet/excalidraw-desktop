@@ -914,6 +914,7 @@ mod tests {
             attached_folder: None,
             writable_roots: vec![PathBuf::from("/tmp/scratch")],
             use_host_config,
+            enable_mcp_servers: vec![],
             model: None,
             mcp: McpEndpoint {
                 url: "http://127.0.0.1:53111/mcp".into(),

@@ -78,6 +78,8 @@ pub struct StartRequest {
     pub binary: PathBuf,
     pub attached_folder: Option<PathBuf>,
     pub use_host_config: bool,
+    /// See `SessionConfig::enable_mcp_servers`.
+    pub enable_mcp_servers: Vec<String>,
     pub model: Option<String>,
     pub resume_id: Option<String>,
     /// App-side conversation id. Gives each conversation a stable scratch cwd, which Claude
@@ -249,6 +251,7 @@ impl AgentManager {
             attached_folder: folder,
             writable_roots,
             use_host_config: req.use_host_config,
+            enable_mcp_servers: req.enable_mcp_servers.clone(),
             model: req.model.clone(),
             mcp,
             system_prompt: self.cfg.system_prompt.clone(),
@@ -872,6 +875,7 @@ done
             binary: "/bin/sh".into(),
             attached_folder: None,
             use_host_config: false,
+            enable_mcp_servers: vec![],
             model: None,
             resume_id: None,
             conversation_id: None,

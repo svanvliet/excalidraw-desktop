@@ -193,10 +193,24 @@ pub async fn run_capture(
     base_env: &[(String, String)],
     timeout: Duration,
 ) -> io::Result<CaptureOutput> {
+    run_capture_in(program, args, base_env, timeout, None).await
+}
+
+/// [`run_capture`] in `cwd` (the inherited cwd when `None`).
+pub async fn run_capture_in(
+    program: &Path,
+    args: &[&str],
+    base_env: &[(String, String)],
+    timeout: Duration,
+    cwd: Option<&Path>,
+) -> io::Result<CaptureOutput> {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let mut cmd = build_command(program, &args, base_env)?;
     for (k, v) in base_env {
         cmd.env(k, v);
+    }
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())

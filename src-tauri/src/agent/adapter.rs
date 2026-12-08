@@ -36,6 +36,9 @@ pub struct SessionConfig {
     pub writable_roots: Vec<PathBuf>,
     /// D-AI5 "Use my agent's MCPs, skills & plugins".
     pub use_host_config: bool,
+    /// Copilot only: MCP servers disabled in the user's Copilot settings to enable for this
+    /// run (`--enable-mcp-server`, nothing persisted). Ignored without `use_host_config`.
+    pub enable_mcp_servers: Vec<String>,
     pub model: Option<String>,
     pub mcp: McpEndpoint,
     /// Appended to the engine's own system prompt.

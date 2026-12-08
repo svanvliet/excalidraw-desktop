@@ -52,6 +52,10 @@ pub fn launch_args(cfg: &SessionConfig) -> Vec<String> {
         // computer-use is a separate built-in server not covered by --disable-builtin-mcps.
         args.push("--disable-mcp-server=computer-use".to_owned());
         args.push("--no-custom-instructions".to_owned());
+    } else {
+        for name in sanitize_mcp_server_names(&cfg.enable_mcp_servers) {
+            args.push(format!("--enable-mcp-server={name}"));
+        }
     }
     if let Some(model) = cfg
         .model
@@ -62,6 +66,63 @@ pub fn launch_args(cfg: &SessionConfig) -> Vec<String> {
         args.push(format!("--model={model}"));
     }
     args
+}
+
+/// Longest MCP server name we pass through; Copilot's own names are short slugs.
+const MAX_MCP_SERVER_NAME: usize = 128;
+/// Cap on how many servers one session re-enables.
+const MAX_ENABLED_MCP_SERVERS: usize = 32;
+
+/// Trimmed, non-empty, deduplicated server names that can't be mistaken for a flag or smuggle
+/// extra arguments (no leading `-`, whitespace, control chars or `=`).
+pub fn sanitize_mcp_server_names(names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names.iter().map(|n| n.trim()) {
+        let ok = !name.is_empty()
+            && name.len() <= MAX_MCP_SERVER_NAME
+            && !name.starts_with('-')
+            && !name
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '=');
+        if ok && !out.iter().any(|n| n == name) {
+            out.push(name.to_owned());
+        }
+        if out.len() == MAX_ENABLED_MCP_SERVERS {
+            break;
+        }
+    }
+    out
+}
+
+/// An MCP server the user disabled in their Copilot settings (`copilot mcp list --json`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisabledMcpServer {
+    pub name: String,
+    /// `user`, `workspace`, `plugin` or `builtin`, when Copilot reports it.
+    pub source: Option<String>,
+}
+
+/// Arguments for listing the user's MCP servers. Only `name`/`source`/`enabled` are read from
+/// the output; it also carries server env vars, so it is never logged.
+pub const MCP_LIST_ARGS: &[&str] = &["mcp", "list", "--json"];
+
+/// Servers marked `"enabled": false` in `copilot mcp list --json`, sorted by name. `None` when
+/// the output isn't the expected shape.
+pub fn parse_disabled_mcp_servers(stdout: &str) -> Option<Vec<DisabledMcpServer>> {
+    let v: Value = serde_json::from_str(stdout.trim()).ok()?;
+    let servers = v.get("mcpServers")?.as_object()?;
+    let mut out: Vec<DisabledMcpServer> = servers
+        .iter()
+        .filter(|(_, s)| s.get("enabled").and_then(Value::as_bool) == Some(false))
+        .filter(|(name, _)| sanitize_mcp_server_names(&[(*name).clone()]) == [name.as_str()])
+        .map(|(name, s)| DisabledMcpServer {
+            name: name.clone(),
+            source: s.get("source").and_then(Value::as_str).map(str::to_owned),
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(out)
 }
 
 /// `<root>/**` with the path separator Copilot's glob matcher expects.

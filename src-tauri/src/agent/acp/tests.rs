@@ -16,6 +16,7 @@ fn cfg() -> SessionConfig {
         attached_folder: None,
         writable_roots: vec![PathBuf::from("/tmp/ws")],
         use_host_config: false,
+        enable_mcp_servers: vec![],
         model: None,
         mcp: McpEndpoint {
             url: "http://127.0.0.1:4000/mcp".into(),
@@ -1086,5 +1087,78 @@ fn round_trip_with_fake_acp_agent() {
                 premium_requests: None
             })
         }
+    );
+}
+
+#[test]
+fn copilot_enables_disabled_mcp_servers_only_with_host_config() {
+    let mut c = cfg();
+    c.enable_mcp_servers = vec![
+        " workiq ".into(),
+        "workiq".into(),
+        "".into(),
+        "--allow-all".into(),
+        "two words".into(),
+        "a=b".into(),
+        "line\nbreak".into(),
+        "my-server.v2".into(),
+    ];
+    let enabled = |c: &SessionConfig| -> Vec<String> {
+        AcpAdapter::copilot()
+            .launch_spec(c)
+            .args
+            .iter()
+            .filter_map(|a| a.strip_prefix("--enable-mcp-server=").map(str::to_owned))
+            .collect()
+    };
+    assert!(enabled(&c).is_empty(), "ignored without host config");
+    c.use_host_config = true;
+    assert_eq!(enabled(&c), ["workiq", "my-server.v2"]);
+    let args = AcpAdapter::copilot().launch_spec(&c).args;
+    assert!(!args
+        .iter()
+        .any(|a| a == "--allow-all" || a.starts_with("--allow-all")));
+}
+
+#[test]
+fn caps_enabled_mcp_server_count() {
+    let names: Vec<String> = (0..100).map(|i| format!("s{i}")).collect();
+    assert_eq!(copilot::sanitize_mcp_server_names(&names).len(), 32);
+}
+
+#[test]
+fn parses_disabled_servers_from_mcp_list_json() {
+    let json = r#"{"mcpServers":{
+        "workiq":{"type":"http","url":"https://x","source":"plugin","enabled":false},
+        "slack":{"source":"user","enabled":true,"env":{"TOKEN":"secret"}},
+        "a-old":{"command":"x","enabled":false},
+        "-bad":{"enabled":false},
+        "no-flag":{"source":"user"}
+    }}"#;
+    let got = copilot::parse_disabled_mcp_servers(json).unwrap();
+    assert_eq!(
+        got,
+        [
+            copilot::DisabledMcpServer {
+                name: "a-old".into(),
+                source: None
+            },
+            copilot::DisabledMcpServer {
+                name: "workiq".into(),
+                source: Some("plugin".into())
+            },
+        ]
+    );
+    assert_eq!(
+        copilot::parse_disabled_mcp_servers(r#"{"mcpServers":{}}"#),
+        Some(vec![])
+    );
+    assert_eq!(
+        copilot::parse_disabled_mcp_servers("Plugin servers:\n  workiq"),
+        None
+    );
+    assert_eq!(
+        copilot::parse_disabled_mcp_servers(r#"{"servers":[]}"#),
+        None
     );
 }
