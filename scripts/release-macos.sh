@@ -275,7 +275,7 @@ fi
 HEAD_SHA="$(git rev-parse HEAD)"
 git fetch -q origin 2>/dev/null || warn "could not fetch origin"
 if [[ -z "$(git branch -r --contains "$HEAD_SHA" 2>/dev/null)" ]]; then
-  warn "HEAD ${HEAD_SHA:0:12} is not on any origin branch. Push the branch (e.g. merge to main) before publishing."
+  warn "HEAD ${HEAD_SHA:0:12} is not on any origin branch; --publish will fast-forward main to it."
 fi
 
 remote_tag_sha="$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)"
@@ -409,6 +409,19 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
 else
   log "Creating annotated tag $TAG"
   git tag -a "$TAG" -m "Excalidraw Desktop $TAG"
+fi
+
+# The draft's --target must exist on GitHub, so fast-forward main to HEAD
+# first when it isn't on origin yet (a non-fast-forward push fails safely).
+if [[ -z "$(git branch -r --contains "$HEAD_SHA" 2>/dev/null)" ]]; then
+  log "Pushing ${HEAD_SHA:0:12} to main as $GH_RELEASE_USER"
+  # shellcheck disable=SC2016 # $GH_PUSH_TOKEN is expanded by git's helper shell
+  GH_PUSH_TOKEN="$(release_token)" git \
+    -c credential.helper= \
+    -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_PUSH_TOKEN"; }; f' \
+    push "https://github.com/$GH_REPO.git" "$HEAD_SHA:refs/heads/main" ||
+    die "could not fast-forward main to HEAD; merge main and retry"
+  git fetch -q origin 2>/dev/null || true
 fi
 
 # Create the draft before pushing the tag so the Windows CI job (which
