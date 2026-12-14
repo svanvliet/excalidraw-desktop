@@ -263,3 +263,4 @@
 | 2026-11-21 | DX-14      | — → ✅    | Sidebar remembers its last tab (FR-68, D-DX22).                                                                                        |
 | 2026-11-24 | DX-15      | — → ✅    | Hidden component slots kept; legacy master editable (FR-69, D-DX23).                                                                   |
 | 2026-12-07 | DX-16      | — → ✅    | Copilot sessions can re-enable MCP servers disabled in Copilot settings (FR-70, D-AI10).                                               |
+| 2026-12-14 | Collab     | fix       | Dev Tunnels resolves the full tunnel ID (fixes "prefix was not unique"); never kills hosts owned by other tools.                       |

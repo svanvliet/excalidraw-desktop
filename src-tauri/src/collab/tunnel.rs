@@ -103,6 +103,32 @@ pub struct TunnelInfo {
     pub anonymous: bool,
 }
 
+/// Full id (`<name>.<cluster>`) of the tunnel named exactly `name` in
+/// `devtunnel list -j`. The CLI resolves a bare name as a prefix, so
+/// `excalidraw-desktop` is ambiguous once `excalidraw-desktop-verify`
+/// exists; commands must use the full id.
+pub fn resolve_full_id(list_json: &str, name: &str) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    struct Root {
+        #[serde(default)]
+        tunnels: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Entry {
+        tunnel_id: String,
+    }
+    let start = list_json
+        .find('{')
+        .ok_or("no JSON in devtunnel list output")?;
+    let root: Root = serde_json::from_str(&list_json[start..]).map_err(|e| e.to_string())?;
+    Ok(root
+        .tunnels
+        .into_iter()
+        .map(|t| t.tunnel_id)
+        .find(|id| id.split_once('.').map_or(id.as_str(), |(n, _)| n) == name))
+}
+
 /// Parse `devtunnel show <id> -j`.
 pub fn parse_show_json(json: &str) -> Result<TunnelInfo, String> {
     #[derive(Deserialize)]
@@ -293,21 +319,34 @@ impl TunnelHost {
     }
 }
 
-/// PIDs of `devtunnel host <tunnel_id>` processes in a `<pid> <command line>`
-/// listing. Matches the tunnel id exactly so `excalidraw-desktop` never
-/// matches `excalidraw-desktop-guest`.
+/// PIDs of orphaned `devtunnel host <tunnel_id>` processes in a
+/// `<pid> <ppid> <command line>` listing. Matches the tunnel name exactly (or
+/// its full `<name>.<cluster>` id) so `excalidraw-desktop` never matches
+/// `excalidraw-desktop-guest`. Only hosts whose parent is gone (ppid 0 or 1)
+/// or is this process count as stale, so a host run by another live tool
+/// (e.g. Tunnel Bar) is never killed.
 pub fn stale_host_pids(listing: &str, tunnel_id: &str) -> Vec<u32> {
+    let me = std::process::id();
     listing
         .lines()
         .filter_map(|line| {
-            let (pid, cmd) = line.trim().split_once(char::is_whitespace)?;
+            let (pid, rest) = line.trim().split_once(char::is_whitespace)?;
             let pid: u32 = pid.parse().ok()?;
+            let (ppid, cmd) = rest.trim_start().split_once(char::is_whitespace)?;
+            let ppid: u32 = ppid.parse().ok()?;
+            let orphaned = ppid <= 1 || ppid == me;
             let args: Vec<&str> = cmd.split_whitespace().collect();
             let exe = args.first()?.trim_matches('"').to_ascii_lowercase();
             let name = exe.rsplit(['/', '\\']).next().unwrap_or(&exe);
             let is_devtunnel = name == "devtunnel" || name == "devtunnel.exe";
-            let hosts_id = args.windows(2).any(|w| w[0] == "host" && w[1] == tunnel_id);
-            (is_devtunnel && hosts_id && pid != std::process::id()).then_some(pid)
+            let hosts_id = args.windows(2).any(|w| {
+                w[0] == "host"
+                    && (w[1] == tunnel_id
+                        || w[1]
+                            .strip_prefix(tunnel_id)
+                            .is_some_and(|rest| rest.starts_with('.')))
+            });
+            (is_devtunnel && hosts_id && orphaned && pid != me).then_some(pid)
         })
         .collect()
 }
@@ -317,7 +356,7 @@ pub fn stale_host_pids(listing: &str, tunnel_id: &str) -> Vec<u32> {
 async fn kill_stale_hosts(tunnel_id: &str) {
     #[cfg(unix)]
     let listing = Command::new("ps")
-        .args(["-axo", "pid=,command="])
+        .args(["-axo", "pid=,ppid=,command="])
         .output()
         .await;
     #[cfg(windows)]
@@ -326,7 +365,9 @@ async fn kill_stale_hosts(tunnel_id: &str) {
             "-NoProfile",
             "-Command",
             "Get-CimInstance Win32_Process -Filter \"Name='devtunnel.exe'\" | \
-             ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
+             ForEach-Object { $pp = $_.ParentProcessId; \
+             if (-not (Get-Process -Id $pp -ErrorAction SilentlyContinue)) { $pp = 0 }; \
+             \"$($_.ProcessId) $pp $($_.CommandLine)\" }",
         ])
         .output()
         .await;
@@ -346,9 +387,17 @@ async fn kill_stale_hosts(tunnel_id: &str) {
     }
 }
 
+async fn find_full_id(bin: &Path, name: &str) -> Result<Option<String>, String> {
+    let list = run(bin, &["list", "-j", "--limit", "1000"]).await?;
+    if !list.ok {
+        return Err(fail(&list));
+    }
+    resolve_full_id(&list.text, name).map_err(err_failed)
+}
+
 /// Create/ensure the persistent tunnel, then start hosting it. Errors are
 /// the exact `status.tunnel.error` strings from the contract.
-pub async fn start_devtunnel(tunnel_id: &str, port: u16) -> Result<TunnelHost, String> {
+pub async fn start_devtunnel(name: &str, port: u16) -> Result<TunnelHost, String> {
     let bin = find_devtunnel().ok_or_else(|| ERR_NOT_INSTALLED.to_owned())?;
     log::info!("devtunnel: using {}", bin.display());
 
@@ -357,20 +406,23 @@ pub async fn start_devtunnel(tunnel_id: &str, port: u16) -> Result<TunnelHost, S
         return Err(ERR_NOT_LOGGED_IN.to_owned());
     }
 
-    let mut show = run(&bin, &["show", tunnel_id, "-j"]).await?;
+    let full_id = match find_full_id(&bin, name).await? {
+        Some(id) => id,
+        None => {
+            log::info!("devtunnel: creating tunnel {name}");
+            let created = run(&bin, &["create", name]).await?;
+            if !created.ok {
+                return Err(fail(&created));
+            }
+            find_full_id(&bin, name)
+                .await?
+                .ok_or_else(|| err_failed(format!("tunnel {name} not found after create")))?
+        }
+    };
+    let tunnel_id = full_id.as_str();
+    let show = run(&bin, &["show", tunnel_id, "-j"]).await?;
     if !show.ok {
-        if !is_not_found(&show.text) {
-            return Err(fail(&show));
-        }
-        log::info!("devtunnel: creating tunnel {tunnel_id}");
-        let created = run(&bin, &["create", tunnel_id]).await?;
-        if !created.ok {
-            return Err(fail(&created));
-        }
-        show = run(&bin, &["show", tunnel_id, "-j"]).await?;
-        if !show.ok {
-            return Err(fail(&show));
-        }
+        return Err(fail(&show));
     }
     let info = parse_show_json(&show.text).map_err(err_failed)?;
 
@@ -404,7 +456,7 @@ pub async fn start_devtunnel(tunnel_id: &str, port: u16) -> Result<TunnelHost, S
         }
     }
 
-    kill_stale_hosts(tunnel_id).await;
+    kill_stale_hosts(name).await;
     let mut child = cli(&bin)
         .args(["host", tunnel_id])
         .spawn()
@@ -474,21 +526,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resolves_exact_name_to_full_id() {
+        let list = r#"{"tunnels":[
+            {"tunnelId":"excalidraw-desktop-test.usw3"},
+            {"tunnelId":"excalidraw-desktop-verify.usw3"},
+            {"tunnelId":"excalidraw-desktop.usw3"}]}"#;
+        assert_eq!(
+            resolve_full_id(list, "excalidraw-desktop").unwrap(),
+            Some("excalidraw-desktop.usw3".to_owned())
+        );
+        assert_eq!(
+            resolve_full_id(list, "excalidraw-desktop-verify").unwrap(),
+            Some("excalidraw-desktop-verify.usw3".to_owned())
+        );
+        assert_eq!(resolve_full_id(list, "excalidraw").unwrap(), None);
+        assert_eq!(
+            resolve_full_id(r#"{"tunnels":[]}"#, "excalidraw-desktop").unwrap(),
+            None
+        );
+        assert!(resolve_full_id("oops", "x").is_err());
+    }
+
+    #[test]
     fn stale_host_pids_matches_exact_tunnel_id() {
-        let listing = "  101 /opt/homebrew/bin/devtunnel host excalidraw-desktop\n\
-  102 /opt/homebrew/bin/devtunnel host excalidraw-desktop-guest\n\
-  103 /usr/bin/vim notes about devtunnel host excalidraw-desktop\n\
-  104 devtunnel user show\n\
-  105 \"C:\\Tools\\devtunnel.exe\" host excalidraw-desktop\n\
+        let listing = "  101 1 /opt/homebrew/bin/devtunnel host excalidraw-desktop\n\
+  102 1 /opt/homebrew/bin/devtunnel host excalidraw-desktop-guest\n\
+  103 1 /usr/bin/vim notes about devtunnel host excalidraw-desktop\n\
+  104 1 devtunnel user show\n\
+  105 0 \"C:\\Tools\\devtunnel.exe\" host excalidraw-desktop\n\
+  106 1 devtunnel host excalidraw-desktop.usw3\n\
+  107 1 devtunnel host excalidraw-desktop-guest.usw3\n\
+  108 2526 devtunnel host excalidraw-desktop.usw3\n\
 garbage line\n";
+        // 108's parent (e.g. Tunnel Bar) is alive, so it is not ours to kill.
         assert_eq!(
             stale_host_pids(listing, "excalidraw-desktop"),
-            vec![101, 105]
+            vec![101, 105, 106]
         );
         assert_eq!(
             stale_host_pids(listing, "excalidraw-desktop-guest"),
-            vec![102]
+            vec![102, 107]
         );
+        let own = format!(
+            "109 {} devtunnel host excalidraw-desktop",
+            std::process::id()
+        );
+        assert_eq!(stale_host_pids(&own, "excalidraw-desktop"), vec![109]);
     }
 
     const HOST_OUTPUT: &str = "Connection to host tunnel relay restored.\n\

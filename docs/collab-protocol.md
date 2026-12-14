@@ -184,12 +184,18 @@ Known tunnel error messages: `devtunnel_not_installed`, `devtunnel_not_logged_in
 ### DevTunnels (auto mode)
 
 Persistent tunnel ID `excalidraw-desktop` (+ `-<profile>` for test profiles):
-`devtunnel user show` (login check) → `devtunnel show <id> -j` → create if
-missing (`devtunnel create <id>`) → delete stale ports, ensure port
+`devtunnel user show` (login check) → `devtunnel list -j` to resolve the exact
+name to its full `<name>.<cluster>` ID → create if missing (`devtunnel create
+<name>`) → `devtunnel show <full-id> -j` → delete stale ports, ensure port
 (`devtunnel port create <id> -p <port> --protocol http`) → anonymous access
 (`devtunnel access create <id> --anonymous`) → `devtunnel host <id>` (child
 process; killed on stop/app exit). Public base parsed from the host's
 `Connect via browser: <url>` line once it prints `Ready to accept connections`.
+Every command after resolution uses the full ID: the CLI matches a bare ID as a
+prefix, so `excalidraw-desktop` fails with "prefix was not unique" once
+`excalidraw-desktop-verify` (etc.) exists. Before hosting, orphaned
+`devtunnel host` processes for this tunnel (parent gone or this app) are
+killed; a host owned by another live tool such as Tunnel Bar is left alone.
 The hostname is a service-assigned token, **not** the tunnel ID
 (`https://<token>-<port>.<region>.devtunnels.ms`).
 
