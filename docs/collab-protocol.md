@@ -179,11 +179,17 @@ Errors are `AppError` with `kind: "other"` (e.g. invalid `roomId`/`manualUrl`,
 `relay_bind_failed: <io error>`); tunnel failures are reported in
 `status.tunnel.error` (relay keeps running so local sessions still work).
 Known tunnel error messages: `devtunnel_not_installed`, `devtunnel_not_logged_in`,
-`devtunnel_failed: <detail>`.
+`devtunnel_taken_over`, `devtunnel_failed: <detail>`.
 
 ### DevTunnels (auto mode)
 
-Persistent tunnel ID `excalidraw-desktop` (+ `-<profile>` for test profiles):
+One persistent tunnel ID, `excalidraw-desktop`, shared by every profile and
+instance. Dev Tunnels caps tunnels per user (10) and allows only **one active
+host per tunnel**, so the app never creates more. When a second instance (or
+another tool) hosts the tunnel, the relay drops the first host, which prints
+"Another host for the tunnel has connected"; the app then kills that host and
+reports `devtunnel_taken_over`. Restarting the session takes the tunnel back.
+Flow:
 `devtunnel user show` (login check) → `devtunnel list -j` to resolve the exact
 name to its full `<name>.<cluster>` ID → create if missing (`devtunnel create
 <name>`) → `devtunnel show <full-id> -j` → delete stale ports, ensure port
@@ -192,8 +198,8 @@ name to its full `<name>.<cluster>` ID → create if missing (`devtunnel create
 process; killed on stop/app exit). Public base parsed from the host's
 `Connect via browser: <url>` line once it prints `Ready to accept connections`.
 Every command after resolution uses the full ID: the CLI matches a bare ID as a
-prefix, so `excalidraw-desktop` fails with "prefix was not unique" once
-`excalidraw-desktop-verify` (etc.) exists. Before hosting, orphaned
+prefix, so a bare `excalidraw-desktop` fails with "prefix was not unique"
+when legacy `excalidraw-desktop-<profile>` tunnels still exist. Before hosting, orphaned
 `devtunnel host` processes for this tunnel (parent gone or this app) are
 killed; a host owned by another live tool such as Tunnel Bar is left alone.
 The hostname is a service-assigned token, **not** the tunnel ID

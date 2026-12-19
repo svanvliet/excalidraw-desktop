@@ -182,10 +182,7 @@ pub fn run() {
                     let _ = w.set_title(&format!("{title} — {name}"));
                 }
             }
-            app.manage(commands::collab::create_manager(
-                app.handle(),
-                profile.as_deref(),
-            ));
+            app.manage(commands::collab::create_manager(app.handle()));
             app.manage(commands::agent::create_manager(app.handle()));
 
             // First-launch CLI args. On macOS the file path arrives via

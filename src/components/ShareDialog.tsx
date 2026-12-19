@@ -431,6 +431,15 @@ export function TunnelErrorHelp({ error }: { error: string }) {
         <code className="share__code">devtunnel user login</code>
       </>
     );
+  } else if (error === "devtunnel_taken_over") {
+    content = (
+      <>
+        <strong>Another app instance took over the tunnel.</strong> Excalidraw Desktop uses a single
+        Dev Tunnel, and only one instance (or tool such as Tunnel Bar) can host it at a time. Stop
+        and start the session here to take it back. The local link below still works on this
+        machine.
+      </>
+    );
   } else if (error.startsWith("devtunnel_failed")) {
     const detail = error.slice("devtunnel_failed".length).replace(/^:\s*/, "");
     content = (

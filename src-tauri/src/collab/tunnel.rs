@@ -4,14 +4,17 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::sync::Notify;
 
 pub const ERR_NOT_INSTALLED: &str = "devtunnel_not_installed";
 pub const ERR_NOT_LOGGED_IN: &str = "devtunnel_not_logged_in";
+pub const ERR_TAKEN_OVER: &str = "devtunnel_taken_over";
 
 pub fn err_failed(detail: impl AsRef<str>) -> String {
     format!("devtunnel_failed: {}", detail.as_ref().trim())
@@ -28,24 +31,14 @@ pub enum TunnelMode {
     Local,
 }
 
-/// Persistent tunnel id: `excalidraw-desktop` or `excalidraw-desktop-<profile>`.
-pub fn tunnel_id(profile: Option<&str>) -> String {
-    match profile {
-        Some(p) if !p.is_empty() => {
-            let slug: String = p
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() {
-                        c.to_ascii_lowercase()
-                    } else {
-                        '-'
-                    }
-                })
-                .collect();
-            format!("excalidraw-desktop-{}", slug.trim_matches('-'))
-        }
-        _ => "excalidraw-desktop".to_owned(),
-    }
+/// The one persistent tunnel every profile shares. Dev Tunnels caps tunnels
+/// per user (10) and allows only one active host per tunnel, so the app
+/// owns exactly one tunnel; whichever instance shares last hosts it.
+pub const TUNNEL_ID: &str = "excalidraw-desktop";
+
+/// Emitted by `devtunnel host` when another host connects to the same tunnel.
+pub fn is_host_takeover(line: &str) -> bool {
+    line.contains("Another host for the tunnel has connected")
 }
 
 /// Validate a user-supplied public base URL (manual mode). Returns it with
@@ -299,6 +292,7 @@ fn first_line(text: &str) -> &str {
 /// A running `devtunnel host` child. Killed on drop.
 pub struct TunnelHost {
     child: Child,
+    takeover: Arc<Notify>,
     pub public_base: String,
 }
 
@@ -310,11 +304,18 @@ impl TunnelHost {
         log::info!("devtunnel host: stopped");
     }
 
-    /// Resolves when the host process exits (e.g. network loss, CLI crash).
+    /// Resolves with a tunnel error code when the host process exits (e.g.
+    /// network loss, CLI crash) or another host takes over the tunnel.
     pub async fn wait_exit(&mut self) -> String {
-        match self.child.wait().await {
-            Ok(status) => format!("host exited ({status})"),
-            Err(e) => e.to_string(),
+        tokio::select! {
+            r = self.child.wait() => err_failed(match r {
+                Ok(status) => format!("host exited ({status})"),
+                Err(e) => e.to_string(),
+            }),
+            _ = self.takeover.notified() => {
+                let _ = self.child.kill().await;
+                ERR_TAKEN_OVER.to_owned()
+            }
         }
     }
 }
@@ -463,11 +464,16 @@ pub async fn start_devtunnel(name: &str, port: u16) -> Result<TunnelHost, String
         .map_err(|e| err_failed(e.to_string()))?;
     let stdout = child.stdout.take().ok_or_else(|| err_failed("no stdout"))?;
     let stderr = child.stderr.take();
+    let takeover = Arc::new(Notify::new());
     if let Some(stderr) = stderr {
+        let takeover = takeover.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 log::warn!("devtunnel host: {line}");
+                if is_host_takeover(&line) {
+                    takeover.notify_one();
+                }
             }
         });
     }
@@ -503,9 +509,14 @@ pub async fn start_devtunnel(name: &str, port: u16) -> Result<TunnelHost, String
         Err(_) => return Err(err_failed("timed out waiting for `devtunnel host`")),
     };
     // Keep draining stdout so the child never blocks on a full pipe.
+    let stdout_takeover = takeover.clone();
     tokio::spawn(async move {
         while let Ok(Some(line)) = lines.next_line().await {
             log::debug!("devtunnel host: {line}");
+            if is_host_takeover(&line) {
+                log::warn!("devtunnel host: {line}");
+                stdout_takeover.notify_one();
+            }
         }
     });
     let public_base = url
@@ -518,7 +529,11 @@ pub async fn start_devtunnel(name: &str, port: u16) -> Result<TunnelHost, String
         .map(|u| u.trim_end_matches('/').to_owned())
         .ok_or_else(|| err_failed("could not determine public URL"))?;
     log::info!("devtunnel: ready at {public_base}");
-    Ok(TunnelHost { child, public_base })
+    Ok(TunnelHost {
+        child,
+        takeover,
+        public_base,
+    })
 }
 
 #[cfg(test)]
@@ -651,14 +666,18 @@ Ready to accept connections for tunnel: exd-lanea-probe.usw3\n";
     fn error_strings_match_contract() {
         assert_eq!(ERR_NOT_INSTALLED, "devtunnel_not_installed");
         assert_eq!(ERR_NOT_LOGGED_IN, "devtunnel_not_logged_in");
+        assert_eq!(ERR_TAKEN_OVER, "devtunnel_taken_over");
         assert_eq!(err_failed(" boom \n"), "devtunnel_failed: boom");
     }
 
     #[test]
-    fn tunnel_ids() {
-        assert_eq!(tunnel_id(None), "excalidraw-desktop");
-        assert_eq!(tunnel_id(Some("")), "excalidraw-desktop");
-        assert_eq!(tunnel_id(Some("Guest_2")), "excalidraw-desktop-guest-2");
+    fn detects_host_takeover() {
+        assert!(is_host_takeover(
+            "Connection to host tunnel relay closed. Another host for the tunnel has connected."
+        ));
+        assert!(!is_host_takeover(
+            "Ready to accept connections for tunnel: x"
+        ));
     }
 
     #[test]

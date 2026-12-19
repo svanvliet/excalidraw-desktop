@@ -202,6 +202,7 @@ describe("ShareDialog", () => {
   it.each([
     ["devtunnel_not_installed", "brew install --cask devtunnel"],
     ["devtunnel_not_logged_in", "devtunnel user login"],
+    ["devtunnel_taken_over", "took over the tunnel"],
     ["devtunnel_failed: port taken", "port taken"],
   ])("shows actionable help for %s", (error, expected) => {
     useSettingsStore.setState({ collab: true });

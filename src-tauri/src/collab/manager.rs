@@ -141,11 +141,10 @@ pub struct CollabManager {
     hub: Arc<StatusHub>,
     inner: tokio::sync::Mutex<Inner>,
     assets: Option<Arc<dyn AssetSource>>,
-    tunnel_id: String,
 }
 
 impl CollabManager {
-    pub fn new(emit: EmitFn, assets: Option<Arc<dyn AssetSource>>, profile: Option<&str>) -> Self {
+    pub fn new(emit: EmitFn, assets: Option<Arc<dyn AssetSource>>) -> Self {
         Self {
             hub: Arc::new(StatusHub {
                 status: Mutex::new(CollabStatus::off()),
@@ -154,7 +153,6 @@ impl CollabManager {
             }),
             inner: tokio::sync::Mutex::new(Inner::default()),
             assets,
-            tunnel_id: tunnel::tunnel_id(profile),
         }
     }
 
@@ -265,11 +263,10 @@ impl CollabManager {
 
     fn spawn_devtunnel(&self, gen: u64, port: u16) -> TunnelTask {
         let hub = self.hub.clone();
-        let id = self.tunnel_id.clone();
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
             let started = tokio::select! {
-                r = tunnel::start_devtunnel(&id, port) => r,
+                r = tunnel::start_devtunnel(tunnel::TUNNEL_ID, port) => r,
                 _ = &mut stop_rx => return,
             };
             let mut host = match started {
@@ -288,7 +285,7 @@ impl CollabManager {
             tokio::select! {
                 reason = host.wait_exit() => {
                     log::warn!("collab: devtunnel host exited: {reason}");
-                    hub.update_tunnel(gen, |s| set_tunnel_error(s, tunnel::err_failed(reason)));
+                    hub.update_tunnel(gen, |s| set_tunnel_error(s, reason));
                 }
                 _ = &mut stop_rx => host.stop().await,
             }
@@ -372,7 +369,7 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
         let emit: EmitFn = Arc::new(move |s: &CollabStatus| sink.lock().unwrap().push(s.clone()));
-        (CollabManager::new(emit, None, Some("test")), events)
+        (CollabManager::new(emit, None), events)
     }
 
     #[test]
@@ -476,7 +473,7 @@ mod tests {
 
     /// Live smoke against the real `devtunnel` CLI (needs login + network).
     /// Run with `cargo test -- --ignored live_devtunnel`; creates/reuses the
-    /// tunnel `excalidraw-desktop-test`.
+    /// shared `excalidraw-desktop` tunnel, so it takes over any running share.
     #[tokio::test]
     #[ignore]
     async fn live_devtunnel_auto_mode() {

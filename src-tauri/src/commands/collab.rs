@@ -31,7 +31,7 @@ impl<R: Runtime> AssetSource for TauriAssets<R> {
     }
 }
 
-pub fn create_manager<R: Runtime>(app: &AppHandle<R>, profile: Option<&str>) -> Arc<CollabManager> {
+pub fn create_manager<R: Runtime>(app: &AppHandle<R>) -> Arc<CollabManager> {
     let emitter = app.clone();
     let emit: EmitFn = Arc::new(move |status: &CollabStatus| {
         if let Err(e) = emitter.emit(COLLAB_STATUS_EVENT, status) {
@@ -39,7 +39,7 @@ pub fn create_manager<R: Runtime>(app: &AppHandle<R>, profile: Option<&str>) -> 
         }
     });
     let assets: Arc<dyn AssetSource> = Arc::new(TauriAssets(app.clone()));
-    Arc::new(CollabManager::new(emit, Some(assets), profile))
+    Arc::new(CollabManager::new(emit, Some(assets)))
 }
 
 #[tauri::command]
